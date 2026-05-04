@@ -1,0 +1,91 @@
+import streamlit as st
+from streamlit_gsheets import GSheetsConnection
+import pandas as pd
+import plotly.express as px
+
+# Configuração da página para ocupar a tela toda
+st.set_page_config(page_title="MFIT Control - Gestão de Alunos", layout="wide", page_icon="💪")
+
+# Título e Estilo
+st.markdown("""
+    <style>
+    .main { background-color: #f5f7f9; }
+    .stMetric { background-color: #ffffff; padding: 15px; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    </style>
+    """, unsafe_allow_html=True)
+
+st.title("🚀 MFIT • Painel de Controle Mensal")
+
+# Conexão com a sua planilha (usando o link que você forneceu)
+url = "https://docs.google.com/spreadsheets/d/1BkD7YetGCHdpCupoYDfJE_dOOM0o86s3nepNl75BJNI/edit?usp=sharing"
+conn = st.connection("gsheets", type=GSheetsConnection)
+
+def limpar_valor(valor):
+    try:
+        if isinstance(valor, str):
+            return float(valor.replace('R$', '').replace('.', '').replace(',', '.').strip())
+        return float(valor)
+    except:
+        return 0.0
+
+try:
+    # Lendo a aba de Maio (que está mais completa)
+    df = conn.read(spreadsheet=url, worksheet="maio")
+    
+    # Limpeza de dados baseada na estrutura da sua planilha
+    df = df[df['Aluno '].notna() & (df['Aluno '] != 'vaga')]
+    df['Valor mensal'] = df['Valor mensal'].apply(limpar_valor)
+    
+    # --- MÉTRICAS ---
+    receita_total = df['Valor mensal'].sum()
+    receita_paga = df[df['status'].str.contains('pago', case=False, na=False)]['Valor mensal'].sum()
+    pendente = receita_total - receita_paga
+    
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Receita Prevista", f"R$ {receita_total:,.2f}")
+    m2.metric("Recebido", f"R$ {receita_paga:,.2f}")
+    m3.metric("Pendente", f"R$ {pendente:,.2f}", delta_color="inverse")
+    m4.metric("Previsão Próx. Mês", f"R$ {receita_total:,.2f}")
+
+    st.divider()
+
+    # --- GRÁFICO DE ENTRADAS POR DIA ---
+    st.subheader("📅 Fluxo de Caixa: Entradas por Data")
+    fluxo_dia = df.groupby('Dia ')['Valor mensal'].sum().reset_index()
+    fig_fluxo = px.bar(fluxo_dia, x='Dia ', y='Valor mensal', 
+                       text_auto='.2s',
+                       color_discrete_sequence=['#1E88E5'])
+    st.plotly_chart(fig_fluxo, use_container_width=True)
+
+    # --- TABELA DE GESTÃO E COBRANÇA ---
+    st.subheader("📲 Lista de Alunos e Cobrança")
+    
+    # Criando colunas para a tabela personalizada
+    head1, head2, head3, head4, head5 = st.columns([2, 1, 1, 1, 2])
+    head1.write("**Aluno**")
+    head2.write("**Vencimento**")
+    head3.write("**Valor**")
+    head4.write("**Status**")
+    head5.write("**Ação**")
+
+    for _, row in df.iterrows():
+        c1, c2, c3, c4, c5 = st.columns([2, 1, 1, 1, 2])
+        
+        status_limpo = str(row['status']).lower()
+        is_pago = "pago" in status_limpo
+        
+        c1.write(row['Aluno '])
+        c2.write(f"Dia {int(row['Dia '])}")
+        c3.write(f"R$ {row['Valor mensal']:.2f}")
+        c4.write("✅ Pago" if is_pago else "🔴 Pendente")
+        
+        if not is_pago:
+            # Mensagem personalizada para o WhatsApp
+            mensagem = f"Olá {row['Aluno ']}! Tudo bem? Notei que o pagamento do plano {row['Pacote ']} ainda não consta aqui. Qualquer dúvida me avise!"
+            link_zap = f"https://wa.me/?text={mensagem.replace(' ', '%20')}"
+            c5.markdown(f"[📩 Cobrar no WhatsApp]({link_zap})")
+        else:
+            c5.write("---")
+
+except Exception as e:
+    st.error(f"Erro ao carregar dados. Verifique os nomes das colunas na planilha. Erro: {e}")
